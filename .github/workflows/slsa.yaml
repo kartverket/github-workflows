@@ -1,51 +1,48 @@
-name: SLSA Attestation Workflow
+name: SLSA GoReleaser Build
 
 on:
   workflow_call:
-    inputs:
-      digest:
-        description: SHA-256 digest of the published container image
-        type: string
-        required: true
     outputs:
       image-ref:
-        description: Immutable signed container image reference
-        value: ${{ jobs.attest-and-sign.outputs.image-ref }}
+        description: Immutable attested container image reference
+        value: ${{ jobs.attest.outputs.image-ref }}
 
 permissions: {}
+cache-mode: none
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  attest-and-sign:
-    runs-on: ubuntu-24.04
+  build:
+    name: Build and publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
 
     permissions:
-      contents: read
+      contents: write
       packages: write
-      id-token: write
-      attestations: write
 
     outputs:
-      image-ref: ${{ steps.metadata.outputs.image-ref }}
+      digest: ${{ steps.digest.outputs.digest }}
 
     steps:
-      - name: Validate digest and prepare image reference
-        id: metadata
-        shell: bash
-        env:
-          REPOSITORY: ${{ github.repository }}
-          DIGEST: ${{ inputs.digest }}
-        run: |
-          set -euo pipefail
+      - name: Checkout source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
-          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
-            echo "::error::Invalid SHA-256 digest"
-            exit 1
-          fi
+      - name: Set up Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417
+        with:
+          go-version-file: go.mod
+          cache: false
 
-          image="ghcr.io/${REPOSITORY,,}"
-
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          echo "image-ref=${image}@${DIGEST}" >> "$GITHUB_OUTPUT"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
 
       - name: Authenticate to GHCR
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
@@ -54,30 +51,77 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Attest image provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c
         with:
-          subject-name: ${{ steps.metadata.outputs.image }}
-          subject-digest: ${{ inputs.digest }}
-          push-to-registry: true
-          create-storage-record: false
+          syft-version: v1.57.2
 
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - name: Release with GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
         with:
-          cosign-release: v3.1.4
-
-      - name: Sign container image
-        shell: bash
+          distribution: goreleaser
+          version: v2.20.3
+          args: release --clean --skip=sign,homebrew
         env:
-          IMAGE_REF: ${{ steps.metadata.outputs.image-ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Resolve released image digest
+        id: digest
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME}"
+
+          digest="$(awk -v image="$image" '
+            $2 == image { print $1; count++ }
+            END { exit (count != 1) }
+          ' dist/digests.txt)"
+
+          echo "digest=sha256:${digest#sha256:}" >> "$GITHUB_OUTPUT"
+          
+  attest:
+    name: Attest build provenance
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    outputs:
+      image-ref: ${{ steps.image.outputs.ref }}
+
+    steps:
+      - name: Prepare image metadata
+        id: image
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
         run: |
           set -euo pipefail
 
-          cosign sign \
-            --yes \
-            --use-signing-config=false \
-            --new-bundle-format=false \
-            --registry-referrers-mode=legacy \
-            --oidc-issuer=https://token.actions.githubusercontent.com \
-            "$IMAGE_REF"
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Invalid image digest"
+            exit 1
+          fi
+
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          {
+            echo "name=${image}"
+            echo "ref=${image}@${DIGEST}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Generate SLSA provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ needs.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
