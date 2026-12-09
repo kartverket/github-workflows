@@ -4,7 +4,7 @@ on:
   workflow_call:
     outputs:
       image-ref:
-        description: Immutable attested container image reference
+        description: Immutable signed and attested container image reference
         value: ${{ jobs.attest.outputs.image-ref }}
 
 permissions: {}
@@ -61,7 +61,7 @@ jobs:
         with:
           distribution: goreleaser
           version: v2.20.3
-          args: release --clean --skip=sign,homebrew
+          args: release --clean --skip=sign
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -78,7 +78,7 @@ jobs:
           echo "digest=sha256:${digest#sha256:}" >> "$GITHUB_OUTPUT"
           
   attest:
-    name: Attest build provenance
+    name: Attest and sign container image
     needs: build
     runs-on: ubuntu-latest
 
@@ -125,3 +125,23 @@ jobs:
           subject-digest: ${{ needs.build.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+        with:
+          cosign-release: v3.1.4
+
+      - name: Sign container image
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          set -euo pipefail
+
+          cosign sign \
+            --yes \
+            --use-signing-config=false \
+            --new-bundle-format=false \
+            --registry-referrers-mode=legacy \
+            --oidc-issuer=https://token.actions.githubusercontent.com \
+            "$IMAGE_REF"
