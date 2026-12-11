@@ -1,0 +1,283 @@
+name: SLSA GoReleaser Build
+
+on:
+  workflow_call:
+    inputs:
+      sign-all-release-assets:
+        description: Sign individual release assets in addition to checksums
+        type: boolean
+        default: false
+
+    outputs:
+      image-ref:
+        description: Immutable signed and attested container image reference
+        value: ${{ jobs.attest.outputs.image-ref }}
+
+      artifact-id:
+        description: ID of the generated release artifacts
+        value: ${{ jobs.build.outputs.artifact-id }}
+
+permissions: {}
+cache-mode: none
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      packages: write
+
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+      artifact-id: ${{ steps.artifacts.outputs.artifact-id }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+        with:
+          platforms: arm64
+          cache-image: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
+        with:
+          cache-binary: false
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c
+        with:
+          syft-version: v1.57.2
+
+      - name: Release with GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          args: release --clean --skip=sign --draft
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Resolve released image digest
+        id: digest
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME}"
+
+          digest="$(awk -v image="$image" '
+            $2 == image { print $1; count++ }
+            END { exit (count != 1) }
+          ' dist/digests.txt)"
+
+          echo "digest=sha256:${digest#sha256:}" >> "$GITHUB_OUTPUT"
+          
+      - name: Prepare release artifacts
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          mkdir -p handoff/release
+
+          if [[ ! -f dist/checksums.txt ]]; then
+            echo "::error::Missing release checksums"
+            exit 1
+          fi
+
+          files=(
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sbom.json
+            dist/checksums.txt
+          )
+
+          cp -- "${files[@]}" handoff/release/
+
+          if [[ -d dist/homebrew ]]; then
+            cp -r dist/homebrew handoff/homebrew
+          fi
+
+      - name: Upload release artifacts
+        id: artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-artifacts-${{ github.run_attempt }}
+          path: handoff/
+          if-no-files-found: error
+          retention-days: 3
+          
+  attest:
+    name: Attest and sign release
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+
+    outputs:
+      image-ref: ${{ steps.image.outputs.ref }}
+
+    steps:
+      - name: Prepare image metadata
+        id: image
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Invalid image digest"
+            exit 1
+          fi
+
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          {
+            echo "name=${image}"
+            echo "ref=${image}@${DIGEST}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid artifact ID"
+            exit 1
+          fi
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: handoff
+          digest-mismatch: error
+
+      - name: Verify draft release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          [[ "$(gh release view "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json isDraft --jq .isDraft)" == "true" ]]
+
+          gh release download "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern '*' \
+            --dir published
+
+          diff -qr handoff/release published
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+        with:
+          cosign-release: v3.1.4
+
+      - name: Attest container image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ needs.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest release artifacts
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: handoff/release/*
+          create-storage-record: false
+
+      - name: Attest Homebrew casks
+        if: hashFiles('handoff/homebrew/**/*.rb') != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: handoff/homebrew/**/*.rb
+          create-storage-record: false
+
+      - name: Sign container image
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          set -euo pipefail
+
+          cosign sign \
+            --yes \
+            --use-signing-config=false \
+            --new-bundle-format=false \
+            --registry-referrers-mode=legacy \
+            --oidc-issuer=https://token.actions.githubusercontent.com \
+            "$IMAGE_REF"
+
+      - name: Sign release artifacts
+        env:
+          SIGN_ALL: ${{ inputs.sign-all-release-assets }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$SIGN_ALL" == "true" ]]; then
+            files=(handoff/release/*)
+          else
+            files=(handoff/release/checksums.txt)
+          fi
+
+          mkdir -p signatures
+
+          for file in "${files[@]}"; do
+            name="$(basename "$file")"
+
+            cosign sign-blob \
+              --yes \
+              --use-signing-config=false \
+              --oidc-issuer=https://token.actions.githubusercontent.com \
+              --bundle="signatures/${name}.sigstore.json" \
+              "$file"
+          done
+
+      - name: Publish signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          gh release upload "$GITHUB_REF_NAME" \
+            signatures/*.sigstore.json \
+            --repo "$GITHUB_REPOSITORY"
+
+          gh release edit "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft=false
