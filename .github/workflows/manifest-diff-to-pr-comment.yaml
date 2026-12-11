@@ -38,7 +38,7 @@ jobs:
 
       - name: Generate manifest diffs
         id: diff
-        uses: kartverket/actions/manifests/diff@008c898391de03864eeedbabedd47216e9d29c49     
+        uses: kartverket/actions/manifests/diff@fd12b2263e4e92c65258bfa3781e22e7f8efe73e     
         with:
           path: ${{ inputs.path }}
           ref: ${{ inputs.ref }}
