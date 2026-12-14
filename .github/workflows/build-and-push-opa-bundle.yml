@@ -83,7 +83,7 @@ on:
 env:
   REGISTRY: ghcr.io
   ARTIFACT_NAME: ${{ inputs.artifact-name }}
-  OPA_VERSION: 1.22.4
+  OPA_VERSION: 1.23.0
   REGAL_VERSION: v0.43.0
 
 jobs:
