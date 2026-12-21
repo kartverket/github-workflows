@@ -13,18 +13,18 @@ jobs:
     timeout-minutes: 60
     if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+      - uses: actions/checkout@v7.0.1
+      - uses: octo-sts/action@v1.1.1
         id: octo-sts
         with:
             scope: ${{ github.repository }}
             identity: auto-update
       - name: Dependabot metadata
         id: dependabot-metadata
-        uses: dependabot/fetch-metadata@v3
+        uses: dependabot/fetch-metadata@v3.1.0
       - name: Read configfile
         id: read-configfile
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         env:
             DEPENDENCY_NAMES: ${{steps.dependabot-metadata.outputs.dependency-names}}
             UPDATE_TYPE: ${{steps.dependabot-metadata.outputs.update-type}}

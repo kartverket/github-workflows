@@ -25,7 +25,7 @@ jobs:
 
     steps:
       - name: Checkout current branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           submodules: true
 
@@ -38,7 +38,7 @@ jobs:
 
       - name: Generate manifest diffs
         id: diff
-        uses: kartverket/actions/manifests/diff@fd12b2263e4e92c65258bfa3781e22e7f8efe73e     
+        uses: kartverket/actions/manifests/diff@v0.5.0
         with:
           path: ${{ inputs.path }}
           ref: ${{ inputs.ref }}
@@ -46,7 +46,7 @@ jobs:
 
       - name: Post/Update PROD diff comment
         if: steps.diff.outputs.prod != ''
-        uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
+        uses: thollander/actions-comment-pull-request@v3.0.1
         with:
           comment-tag: prod-diff
           mode: upsert
@@ -59,14 +59,14 @@ jobs:
 
       - name: Delete PROD diff comment if empty
         if: steps.diff.outputs.prod == ''
-        uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
+        uses: thollander/actions-comment-pull-request@v3.0.1
         with:
           comment-tag: prod-diff
           mode: delete
 
       - name: Post/Update OTHER diff comment
         if: steps.diff.outputs.other != ''
-        uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
+        uses: thollander/actions-comment-pull-request@v3.0.1
         with:
           comment-tag: other-diff
           mode: upsert
@@ -79,7 +79,7 @@ jobs:
 
       - name: Delete OTHER diff comment if empty
         if: steps.diff.outputs.other == ''
-        uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
+        uses: thollander/actions-comment-pull-request@v3.0.1
         with:
           comment-tag: other-diff
           mode: delete

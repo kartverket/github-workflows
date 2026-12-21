@@ -115,7 +115,7 @@ jobs:
       # message rather than an oras 403 later.
       - name: Validate Artifact Name
         id: validate
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             const artifactName = process.env.ARTIFACT_NAME;
@@ -128,11 +128,11 @@ jobs:
             }
 
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
 
       - name: Lint with Regal
         if: inputs.lint
-        uses: kartverket/actions/opa/lint@fd12b2263e4e92c65258bfa3781e22e7f8efe73e # v0.4.0
+        uses: kartverket/actions/opa/lint@v0.5.0
         with:
           path: ${{ inputs.path }}
           regal-version: ${{ env.REGAL_VERSION }}
@@ -140,7 +140,7 @@ jobs:
 
       - name: Check Rego source files
         if: inputs.check
-        uses: kartverket/actions/opa/check@fd12b2263e4e92c65258bfa3781e22e7f8efe73e # v0.4.0
+        uses: kartverket/actions/opa/check@v0.5.0
         with:
           path: ${{ inputs.path }}
           opa-version: ${{ env.OPA_VERSION }}
@@ -148,13 +148,13 @@ jobs:
 
       - name: Test OPA rules
         if: inputs.test
-        uses: kartverket/actions/opa/test@fd12b2263e4e92c65258bfa3781e22e7f8efe73e # v0.4.0
+        uses: kartverket/actions/opa/test@v0.5.0
         with:
           path: ${{ inputs.path }}
           opa-version: ${{ env.OPA_VERSION }}
 
       - name: Log into registry ${{ env.REGISTRY }}
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -162,7 +162,7 @@ jobs:
 
       - name: Build and push bundle
         id: build-push
-        uses: kartverket/actions/opa/build-push@fd12b2263e4e92c65258bfa3781e22e7f8efe73e # v0.4.0
+        uses: kartverket/actions/opa/build-push@v0.5.0
         with:
           path: ${{ inputs.path }}
           opa-version: ${{ env.OPA_VERSION }}
@@ -173,7 +173,7 @@ jobs:
       - name: Generate SLSA provenance attestation
         id: provenance
         if: ${{ inputs.push }} # Provenance is only meaningful if we pushed (and thus have a digest to attest)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@v4.2.2
         with:
           subject-name: ${{ env.ARTIFACT_NAME }}
           subject-digest: ${{ steps.build-push.outputs.digest }}
