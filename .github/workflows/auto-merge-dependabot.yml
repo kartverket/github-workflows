@@ -33,9 +33,14 @@ jobs:
           script: |
             const fs = require('fs');
             const { DEPENDENCY_NAMES, UPDATE_TYPE, CONFIG_FILE, PACKAGE_ECOSYSTEM } = process.env;
-            const dependencyNames = DEPENDENCY_NAMES?.split();
-            console.log({ dependencyNames, UPDATE_TYPE, PACKAGE_ECOSYSTEM })
-                        
+            const dependencyNames = DEPENDENCY_NAMES
+              ? DEPENDENCY_NAMES.split(/,\s*/).map((s) => s.trim()).filter(Boolean)
+              : [];
+            const packageEcosystems = PACKAGE_ECOSYSTEM
+              ? PACKAGE_ECOSYSTEM.split(/,\s*/).map((s) => s.trim()).filter(Boolean)
+              : [];
+            console.log({ dependencyNames, UPDATE_TYPE, PACKAGE_ECOSYSTEM: packageEcosystems });
+
             // [{ match: { dependency_name: "..", update_type: "semver:.."}}]
             const data = fs.readFileSync(CONFIG_FILE, 'utf8');
             if (!data) return false;
@@ -46,18 +51,37 @@ jobs:
               console.error('Failed to parse configfile ' + CONFIG_FILE);
               throw e;
             }
-            
-            // Set this to true if we find a matching dependency update
-            const shouldMerge = !!json?.some(({ match }) => {
-                if (!dependencyNames?.includes(match?.dependency_name) && !(PACKAGE_ECOSYSTEM?.includes(match?.package_ecosystem))) return false;
-                switch (match?.update_type) {
-                  // Fallthrough until we hit a result. Major also matches minor and so on.
-                  case 'semver:major': if (UPDATE_TYPE === 'version-update:semver-major') return true;
-                  case 'semver:minor': if (UPDATE_TYPE === 'version-update:semver-minor') return true;
-                  case 'semver:patch': if (UPDATE_TYPE === 'version-update:semver-patch') return true;
-                  default: return false;
-                }
-            });
+
+            const matchesUpdateType = (ruleType, prType) => {
+              switch (ruleType) {
+                // Fallthrough until we hit a result. Major also matches minor and so on.
+                case 'semver:major': if (prType === 'version-update:semver-major') return true;
+                case 'semver:minor': if (prType === 'version-update:semver-minor') return true;
+                case 'semver:patch': if (prType === 'version-update:semver-patch') return true;
+                default: return false;
+              }
+            };
+
+            // Auto-merge only if every updated dependency in the PR matches an allowed rule
+            const shouldMerge =
+              Array.isArray(json) &&
+              dependencyNames.length > 0 &&
+              dependencyNames.every((dep) =>
+                json.some(({ match } = {}) => {
+                  if (!match) return false;
+                  const hasDepRule = Boolean(match.dependency_name);
+                  const hasEcoRule = Boolean(match.package_ecosystem);
+                  if (!hasDepRule && !hasEcoRule) return false;
+                  if (hasDepRule && match.dependency_name !== dep) return false;
+                  if (
+                    hasEcoRule &&
+                    !(packageEcosystems.length > 0 && packageEcosystems.every((eco) => eco === match.package_ecosystem))
+                  ) {
+                    return false;
+                  }
+                  return matchesUpdateType(match.update_type, UPDATE_TYPE);
+                })
+              );
 
             console.log({ shouldMerge });
             return shouldMerge;
