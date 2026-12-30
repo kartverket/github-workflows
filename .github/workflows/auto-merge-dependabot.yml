@@ -33,9 +33,14 @@ jobs:
           script: |
             const fs = require('fs');
             const { DEPENDENCY_NAMES, UPDATE_TYPE, CONFIG_FILE, PACKAGE_ECOSYSTEM } = process.env;
-            const dependencyNames = DEPENDENCY_NAMES?.split();
-            console.log({ dependencyNames, UPDATE_TYPE, PACKAGE_ECOSYSTEM })
-                        
+            const dependencyNames = DEPENDENCY_NAMES
+              ? DEPENDENCY_NAMES.split(/,\s*/).map((s) => s.trim()).filter(Boolean)
+              : [];
+            const packageEcosystems = PACKAGE_ECOSYSTEM
+              ? PACKAGE_ECOSYSTEM.split(/,\s*/).map((s) => s.trim()).filter(Boolean)
+              : [];
+            console.log({ dependencyNames, UPDATE_TYPE, PACKAGE_ECOSYSTEM: packageEcosystems });
+
             // [{ match: { dependency_name: "..", update_type: "semver:.."}}]
             const data = fs.readFileSync(CONFIG_FILE, 'utf8');
             if (!data) return false;
